@@ -1,0 +1,8 @@
+*.json
+*.md
+!PLAN.md
+!AGENTS.md
+!SKILL.md
+__pycache__/
+*.pyc
+reports/
