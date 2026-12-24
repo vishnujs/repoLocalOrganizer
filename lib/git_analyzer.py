@@ -168,8 +168,8 @@ class GitAnalyzer:
             if repo.branch and not repo.is_bare:
                 upstream = self._run_optional("rev-parse", "--abbrev-ref", "@{u}")
                 if upstream:
-                    ahead = self._run_optional("rev-list", "--count", "HEAD..@{u}")
-                    behind = self._run_optional("rev-list", "--count", "@{u}..HEAD")
+                    ahead = self._run_optional("rev-list", "--count", "@{u}..HEAD")
+                    behind = self._run_optional("rev-list", "--count", "HEAD..@{u}")
                     try:
                         repo.ahead_count = int(ahead) if ahead else 0
                         repo.behind_count = int(behind) if behind else 0
