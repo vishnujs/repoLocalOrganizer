@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commit tracker</title>
+<style>
+:root { color-scheme: light dark; --bg: light-dark(#f6f7f9, #15181c); --card: light-dark(#fff, #1e2227);
+  --line: light-dark(#dadfe5, #353b43); --text: light-dark(#1b2026, #e8ebee); --dim: light-dark(#59636e, #9aa5b1);
+  --go: light-dark(#0b6b50, #4cc9a0); --go-text: light-dark(#fff, #0c1f19); --warn: light-dark(#8a4b00, #f0b45c);
+  --bad: light-dark(#b3261e, #ff8a80); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 960px; margin: auto; padding: 24px 16px 64px; }
+header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+h1 { font-size: 22px; margin: 0 auto 0 0; }
+h2 { font-size: 16px; margin: 28px 0 8px; }
+button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--card);
+  color: var(--text); cursor: pointer; }
+button.go { background: var(--go); color: var(--go-text); border-color: var(--go); }
+button.link { border: 0; background: none; padding: 0 4px; color: var(--dim); text-decoration: underline; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+details, .row { background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
+summary { padding: 10px 14px; cursor: pointer; }
+summary b { margin-right: 8px; }
+.row { padding: 8px 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row span:first-child { margin-right: auto; overflow-wrap: anywhere; }
+.body { padding: 4px 14px 14px; }
+.dim { color: var(--dim); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+ul { list-style: none; margin: 8px 0; padding: 0; max-height: 320px; overflow: auto; }
+li { padding: 3px 0; overflow-wrap: anywhere; }
+li code { display: inline-block; width: 2.2em; color: var(--dim); }
+textarea { width: 100%; min-height: 130px; font: 13px/1.5 ui-monospace, monospace; padding: 8px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+pre { max-height: 420px; overflow: auto; font-size: 12px; background: var(--bg); padding: 10px; border-radius: 6px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+</style>
+<main>
+  <header>
+    <h1>Commit tracker</h1>
+    <button id="draftAll">Draft all messages</button>
+    <button id="pushAll">Commit and push all ready</button>
+    <button id="rescan">Rescan</button>
+  </header>
+  <p id="status" role="status" class="dim">Scanning…</p>
+  <div id="list"></div>
+</main>
+<script>
+const TOKEN = "__TOKEN__", $ = id => document.getElementById(id), cards = new Map();
+// Everything is built with textContent, so file names and diffs can't inject HTML.
+function el(tag, props = {}, ...kids) {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...kids.filter(k => k != null)); return n;
+}
+async function api(action, body = {}) {
+  const r = await fetch("/api/" + action, { method: "POST", headers: { "X-Token": TOKEN }, body: JSON.stringify(body) });
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || "Request failed"); return j.ok;
+}
+const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : "dim"; };
+async function busy(btn, fn) {
+  btn.disabled = true;
+  try { return await fn(); } catch (e) { say(e.message, true); } finally { btn.disabled = false; }
+}
+function card(r) {
+  const id = r.id, flagged = new Set(r.findings.map(f => f.path));
+  const boxes = r.files.map(f => el("input", { type: "checkbox", checked: !flagged.has(f.path), value: f.path, disabled: flagged.has(f.path) }));
+  const picked = () => boxes.filter(b => b.checked).map(b => b.value);
+  const msg = el("textarea", { placeholder: "What changed, and why", ariaLabel: "Commit message for " + id });
+  const pub = el("input", { type: "checkbox" }), pre = el("pre", { hidden: true });
+  const count = r.findings.length + r.commit_findings.length, isPrivate = r.visibility === "private" || r.owner === "none";
+  const reload = async () => { const fresh = await api("one", { repo: id }); place(fresh, true); };
+  const act = (label, cls, fn) => { const b = el("button", { className: cls, textContent: label }); b.onclick = () => busy(b, fn); return b; };
+  const accept = f => act("Allow this", "link", async () => {
+    if (confirm(`Allow "${f.rule}" in ${f.path}? It can then be committed and pushed.`)) { say(await api("accept", { repo: id, finding: f.id })); await reload(); } });
+  const draft = async () => { if (!picked().length) return; say(`Drafting for ${id}…`); msg.value = await api("draft", { repo: id, paths: picked() }); say(`Draft ready for ${id}. Check it before committing.`); };
+  const push = async () => { say(`Pushing ${id}…`); const t = await api("push", { repo: id, confirm_public: pub.checked, create: r.owner === "none" }); return t; };
+  const commit = async andPush => {
+    if (!picked().length) throw new Error("Select at least one file.");
+    let t = "Committed " + await api("commit", { repo: id, paths: picked(), message: msg.value });
+    try { if (andPush) t += ". " + await push(); }
+    catch (e) { await reload(); throw new Error(t + ", but it was not pushed. " + e.message); }
+    await reload(); say(t);
+  };
+  const warnLine = f => el("li", { className: "bad" }, `${f.path}${f.line ? ":" + f.line : ""} — ${f.rule} `, accept(f));
+  const files = r.files.map((f, i) => el("li", {}, el("label", {}, boxes[i], " ", el("code", { textContent: f.status === "??" ? "new" : f.status }), " " + f.path), " ",
+    act("Diff", "link", async () => { pre.textContent = await api("diff", { repo: id, paths: [f.path] }); pre.hidden = false; }),
+    f.status === "??" ? act("Ignore", "link", async () => { say(await api("ignore", { repo: id, path: f.path })); await reload(); }) : null));
+  const pushLabel = r.owner === "none" ? "create private repo and push" : "push";
+  const node = el("details", {},
+    el("summary", {}, el("b", { textContent: id }), el("span", { className: "dim", textContent: `${r.branch || "no branch"} · ${r.files.length} changed · ${r.unpushed} unpushed · ${r.owner === "none" ? "not on GitHub" : r.visibility}` }),
+      count ? el("span", { className: "bad", textContent: ` · ${count} warning${count > 1 ? "s" : ""}` }) : null),
+    el("div", { className: "body" },
+      ...r.warnings.map(w => el("p", { className: "warn", textContent: w })),
+      r.findings.length ? el("ul", {}, ...r.findings.map(warnLine)) : null,
+      r.commit_findings.length ? el("p", { className: "bad", textContent: "Already in unpushed commits, so pushing is blocked:" }) : null,
+      r.commit_findings.length ? el("ul", {}, ...r.commit_findings.map(warnLine)) : null,
+      r.files.length ? el("ul", {}, ...files) : null, pre,
+      r.files.length ? msg : null,
+      isPrivate ? null : el("label", { className: "warn" }, pub, ` This repo is ${r.visibility}. I want to push to it anyway.`),
+      el("div", { className: "actions" },
+        r.files.length ? act("Draft message", "", draft) : null,
+        r.files.length ? act(r.owner === "none" ? "Commit, create private repo and push" : "Commit and push", "go", () => commit(true)) : null,
+        r.files.length ? act("Commit only", "", () => commit(false)) : null,
+        !r.files.length ? act(pushLabel[0].toUpperCase() + pushLabel.slice(1), "go", async () => { const t = await push(); await reload(); say(t); }) : null,
+        act("Skip for now", "", async () => { node.remove(); cards.delete(id); }))));
+  return { node, r, msg, draft, commit, ready: () => isPrivate && !r.warnings.length && !r.commit_findings.length && msg.value.trim() && picked().length };
+}
+function place(r, open) {
+  const old = cards.get(r.id), needs = r.files.length || r.unpushed || r.owner === "none";
+  if (!needs) { old?.node.remove(); cards.delete(r.id); return null; }
+  const c = card(r); cards.set(r.id, c); c.node.open = !!open;
+  if (old) { c.msg.value = old.msg.value; if (r.files.length === 0) c.msg.value = ""; old.node.replaceWith(c.node); }
+  return c.node;
+}
+async function scan() {
+  say("Scanning…"); const d = await api("scan"); cards.clear(); const list = $("list"); list.replaceChildren();
+  const section = (title, nodes) => { nodes = nodes.filter(Boolean); if (nodes.length) list.append(el("h2", { textContent: `${title} (${nodes.length})` }), ...nodes); };
+  section("Needs review", d.repos.filter(r => !r.error && r.owner !== "other").map(r => place(r)));
+  section("Folders without a repo", d.loose.map(p => {
+    const b = el("button", { textContent: "Start repo" });
+    b.onclick = () => busy(b, async () => { const t = await api("init", { repo: p }); await scan(); say(t); });
+    return el("div", { className: "row" }, el("span", { textContent: p }), b); }));
+  section("Other people's repos with your edits (never pushed)", d.repos.filter(r => r.owner === "other" && r.files.length).map(r =>
+    el("div", { className: "row" }, el("span", { textContent: r.id }), el("span", { className: "dim", textContent: r.files.length + " changed" }))));
+  section("Could not read", d.repos.filter(r => r.error).map(r => el("div", { className: "row" }, el("span", { textContent: r.id }), el("span", { className: "bad", textContent: r.error }))));
+  const n = cards.size; say(`${d.repos.length} repos in ${d.root}. ${n ? n + (n > 1 ? " need review." : " needs review.") : "Everything is committed and pushed."}`);
+}
+$("rescan").onclick = e => busy(e.target, scan);
+$("draftAll").onclick = e => busy(e.target, async () => {
+  let failed = [];
+  for (const [id, c] of [...cards]) if (c.r.files.length && !c.msg.value.trim()) try { await c.draft(); } catch (x) { failed.push(id + ": " + x.message); }
+  say(failed.length ? "Some drafts failed. " + failed.join(" ") : "Drafts ready. Open each repo to check them.", failed.length); });
+$("pushAll").onclick = e => busy(e.target, async () => {
+  const ready = [...cards].filter(([, c]) => c.ready());
+  if (!ready.length) throw new Error("Nothing is ready. A repo needs a message, no warnings, and must be private.");
+  if (!confirm("Commit and push these repos?\n\n" + ready.map(([id]) => id).join("\n"))) return;
+  const done = [], failed = [];
+  for (const [id, c] of ready) try { await c.commit(true); done.push(id); } catch (x) { failed.push(id + ": " + x.message); }
+  say(`Pushed ${done.length}. ${failed.join(" ")}`, failed.length); });
+busy($("rescan"), scan);
+</script>
+</html>

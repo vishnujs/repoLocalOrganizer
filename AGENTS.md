@@ -21,6 +21,7 @@ This is a **workspace scanning and repository health tool**. Agents (Claude Code
 - Respect dirty repos: if a repo has uncommitted changes, an agent should **not** auto-pull or auto-switch branches without user confirmation.
 
 ### ❌ DO NOT
+- Commit or push through `tracker.py` unless the user asks. `tracker.py --check` is read-only and always fine.
 - Run `repo_scanner.py --pull-all` without warning the user which repos will be affected.
 - Parse `git status` output manually in other scripts when this tool already exists — standardize on the JSON output.
 - Assume all directories are git repos; always handle the `is_git: false` case in JSON output.

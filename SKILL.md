@@ -39,6 +39,27 @@ python repo_scanner.py --summary
 
 ---
 
+## Commit tracker (`tracker.py`)
+
+Reviews, commits and pushes from a local web page. Needs `git`, a logged-in `gh`,
+and the `claude` CLI for drafted messages. No Python packages required.
+
+```bash
+python3 tracker.py --path ~/source          # open the review page
+python3 tracker.py --path ~/source --check  # print what needs attention
+python3 test_tracker.py                     # run the checks
+```
+
+- **Nothing happens without a click.** Agents may run `--check`, but must not commit or push through the page unless the user asks.
+- **Only your repos.** It refuses to commit or push where any origin URL belongs to someone else.
+- **Private by default.** New repos are created private. A public repo needs its box ticked for every push.
+- **Scans twice.** Files are scanned before a commit, and all unpushed commits before a push (`lib/guard.py`). It looks for secrets, personal data, sensitive file names and files over 20 MB. It is pattern matching, so still read the diff.
+- **Your own details.** Put phone numbers, addresses and similar in `~/.config/repo-tracker/personal.txt`, one `label = text` per line. That file stays on your computer.
+- **Drafting sends the selected diff to Claude.** Flagged files are never sent.
+- **Ignore** writes to `.git/info/exclude`, so private file names are not published in `.gitignore`.
+
+---
+
 ## RepoStatus Enum
 
 | Status | Meaning |
